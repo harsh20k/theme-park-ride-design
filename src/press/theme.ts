@@ -4,6 +4,9 @@
  * Every book gets its own cloth colour (from a list of bookbinder's cloths), a
  * foil colour and one of twelve cover designs, all picked from the book's seed —
  * so a shelf reads like a real, mixed press list rather than one colour per topic.
+ * About one book in five wears a printed paper dust jacket instead of stamped
+ * cloth (four bolder, flatter designs); some have gilt or sprayed page edges and
+ * a ribbon marker.
  *
  * Covers are drawn on 2D canvases and used as three.js textures — no image
  * downloads. Each cover also yields a foil mask (metalness / low roughness) so
@@ -32,6 +35,15 @@ export interface BookTheme {
   style: number
   /** Spine decoration: 0 none, 1 rules at head and tail, 2 title label, 3 raised bands. */
   bands: number
+  /** Stamped cloth over boards, or a printed paper dust jacket. */
+  binding: 'cloth' | 'jacket'
+  /** Where the lettering sits on the front board, see LAYOUT. */
+  layout: number
+  /** Page edges: plain paper, gilt, or sprayed in `edgeColor`. */
+  edges: 'plain' | 'gilt' | 'sprayed'
+  edgeColor: string
+  /** Colour of the ribbon marker, if the book has one. */
+  ribbon: string | null
 }
 
 const PRESS_BG = '#201819'
@@ -82,15 +94,59 @@ export const STYLE = {
   terrazzo: 9,
   bands: 10,
   stars: 11,
+  // dust jackets
+  block: 12,
+  bigtype: 13,
+  grid: 14,
+  waves: 15,
 } as const
+
+/** Lettering layouts for the front board. */
+export const LAYOUT = {
+  /** Title at the foot, left; imprint under it. */
+  foot: 0,
+  /** Everything centred between two fine rules. */
+  centred: 1,
+  /** A pasted label in the upper third. */
+  label: 2,
+  /** Title at the head, left. */
+  head: 3,
+} as const
+
+const JACKETS = [STYLE.block, STYLE.bigtype, STYLE.grid, STYLE.waves]
+const RIBBONS = ['#a51e2d', '#d2a03c', '#20407a', '#e9dfc8', '#1c5a40']
+/** Printed paper colour for light shapes and lettering on a dark jacket. */
+const PAPER = '#f4ecd9'
+const INK = '#241a1b'
+
+function layoutsFor(style: number): number[] {
+  switch (style) {
+    case STYLE.rosette:
+      return [LAYOUT.foot, LAYOUT.centred]
+    case STYLE.frame:
+      return [LAYOUT.centred, LAYOUT.label]
+    case STYLE.quarter:
+      return [LAYOUT.foot, LAYOUT.head]
+    case STYLE.block:
+    case STYLE.grid:
+      return [LAYOUT.foot]
+    case STYLE.bigtype:
+    case STYLE.waves:
+      return [LAYOUT.head]
+    default:
+      return [LAYOUT.foot, LAYOUT.label, LAYOUT.head]
+  }
+}
 
 // Weighted: the quieter designs come up more often than the loud ones.
 const STYLES_DARK = [0, 0, 1, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 8, 9, 10, 11]
 const STYLES_LIGHT = [1, 2, 3, 3, 4, 5, 6, 8, 11]
 const FOILS = ['#e6c77a', '#e6c77a', '#e6c77a', '#efd9a0', '#d3d8de', '#dfa27a']
 const FOILS_LIGHT = ['#a9822c', '#a9822c', '#a8623a', '#7d6a3a']
-/** Designs busy enough that the title needs a darker footing. */
-const BUSY = new Set<number>([STYLE.marble, STYLE.leaves, STYLE.terrazzo, STYLE.bands])
+/** Designs busy enough that the lettering sits on a panel of dark cloth. */
+const PANEL_DARK = new Set<number>([STYLE.marble, STYLE.leaves, STYLE.terrazzo, STYLE.bands])
+/** Designs whose lines would cross the lettering: it sits on a panel of the plain cloth. */
+const PANEL_CLOTH = new Set<number>([STYLE.diagonals, STYLE.pinstripe, STYLE.contours, STYLE.scallops, STYLE.stars])
 
 /**
  * Theme for one book. `cloth` is an index into CLOTHS, or a hex colour for the
@@ -106,11 +162,16 @@ export function themeForBook(seed: number, cloth: number | string): BookTheme {
   const foils = light ? FOILS_LIGHT : FOILS
   const foil = foils[a % foils.length]
   const styles = light ? STYLES_LIGHT : STYLES_DARK
+  const fixed = typeof cloth === 'string'
+  const jacket = !fixed && (seed >>> 11) % 9 < 2
   // A fixed colour means a photographed cover: keep the spine in that same plain cloth.
-  const style = typeof cloth === 'string' ? STYLE.diagonals : styles[b % styles.length]
+  const style = fixed ? STYLE.diagonals : jacket ? JACKETS[b % JACKETS.length] : styles[b % styles.length]
+  const layouts = layoutsFor(style)
   const idx = typeof cloth === 'string' ? seed % DARK_CLOTHS : cloth
   let second = CLOTHS[(idx + 5 + (c % 11)) % DARK_CLOTHS]
   if (second === base) second = CLOTHS[(idx + 9) % DARK_CLOTHS]
+  const e = (seed >>> 13) % 10
+  const edges: BookTheme['edges'] = jacket ? (e === 0 ? 'sprayed' : 'plain') : e === 0 ? 'gilt' : e <= 2 ? 'sprayed' : 'plain'
   const palette = [
     base,
     light ? hslToHex(h, Math.min(0.5, s + 0.05), l - 0.16) : hslToHex(h, Math.min(0.75, s), Math.max(0.09, l * 0.6)),
@@ -124,12 +185,18 @@ export function themeForBook(seed: number, cloth: number | string): BookTheme {
     color: hslToHex(h, Math.min(0.5, s * 0.7), 0.82),
     base,
     palette,
-    ink: light ? '#241a1b' : '#fdf6e6',
+    // Dark cloth is stamped in its foil; where the cloth is mid-toned, a paler foil keeps the title readable.
+    ink: light ? INK : jacket ? PAPER : l > 0.4 ? '#fdf6e6' : lighten(foil),
     foil,
     second,
     light,
     style,
-    bands: (seed >>> 20) % 4,
+    bands: jacket ? 0 : (seed >>> 20) % 4,
+    binding: jacket ? 'jacket' : 'cloth',
+    layout: layouts[(seed >>> 23) % layouts.length],
+    edges,
+    edgeColor: edges === 'gilt' ? '#dcb862' : edges === 'sprayed' ? second : '#f1ebdc',
+    ribbon: !jacket && (seed >>> 17) % 5 < 2 ? RIBBONS[(seed >>> 19) % RIBBONS.length] : null,
   }
 }
 
@@ -156,6 +223,8 @@ export interface ArtOptions {
   k?: number
   /** Colour only: skip the roughness map and the text-free copy (library shelves). */
   lite?: boolean
+  /** The caller adds lettering and builds the roughness map itself afterwards. */
+  noRough?: boolean
 }
 
 function rng(seed: number) {
@@ -228,11 +297,26 @@ export function drawArt(w: number, h: number, theme: BookTheme, seed: number, pa
   const p = theme.palette
   const style = theme.style
   const marbled = style === STYLE.marble
+  const jacket = theme.binding === 'jacket'
+  weaveOn = !opts.lite
   if (part === 'spine') {
     if (marbled) drawCombed(ctx, fctx, w, h, p, r)
+    else if (jacket) paper(ctx, w, h, p[0])
     else cloth(ctx, w, h, style === STYLE.quarter ? theme.second : p[0])
   } else {
     switch (style) {
+      case STYLE.block:
+        drawBlock(ctx, w, h, theme, r)
+        break
+      case STYLE.bigtype:
+        drawBigType(ctx, w, h, theme, r)
+        break
+      case STYLE.grid:
+        drawGrid(ctx, w, h, theme, r)
+        break
+      case STYLE.waves:
+        drawWaves(ctx, w, h, theme, r)
+        break
       case STYLE.marble:
         drawCombed(ctx, fctx, w, h, p, r)
         break
@@ -279,22 +363,37 @@ export function drawArt(w: number, h: number, theme: BookTheme, seed: number, pa
         drawStars(ctx, fctx, w, h, theme, r)
     }
   }
-  grain(ctx, w, h, seed, marbled ? 10 : 16)
-  const rough = opts.lite ? makeCanvas(1, 1) : roughness(foil, marbled, seed)
+  grain(ctx, w, h, seed, jacket ? 7 : marbled ? 10 : 14)
+  const rough = opts.lite || opts.noRough ? makeCanvas(1, 1) : roughness(foil, theme, seed)
   const art: CoverArt = { color, foil, rough, plain: null as unknown as CoverArt }
   art.plain = art
   return art
 }
 
-/** Roughness: cloth is rougher than marbled paper; grain modulates it; foil is smooth. */
-function roughness(foil: HTMLCanvasElement, marbled: boolean, seed: number): HTMLCanvasElement {
+/**
+ * One grey map used for both roughness and height (bump): cloth is rough and
+ * woven, marbled and jacket paper are smoother and flat, and foil is smooth and
+ * pressed a little into the surface, so stamped lettering catches the light at
+ * its edges.
+ */
+function roughness(foil: HTMLCanvasElement, theme: BookTheme, seed: number): HTMLCanvasElement {
   const w = foil.width
   const h = foil.height
+  const jacket = theme.binding === 'jacket'
+  const marbled = theme.style === STYLE.marble
   const rough = makeCanvas(w, h)
   const rctx = rough.getContext('2d')!
-  rctx.fillStyle = marbled ? '#8c8c8c' : '#b4b4b4'
+  rctx.fillStyle = jacket ? '#858585' : marbled ? '#959595' : '#d6d6d6'
   rctx.fillRect(0, 0, w, h)
-  grain(rctx, w, h, seed + 3, 40)
+  if (!jacket && !marbled) {
+    rctx.globalAlpha = 0.5
+    rctx.globalCompositeOperation = 'overlay'
+    rctx.fillStyle = rctx.createPattern(weaveTile(), 'repeat')!
+    rctx.fillRect(0, 0, w, h)
+    rctx.globalAlpha = 1
+    rctx.globalCompositeOperation = 'source-over'
+  }
+  grain(rctx, w, h, seed + 3, jacket ? 10 : 20)
   // foil mask inverted → dark where foil is
   const inv = makeCanvas(w, h)
   const ictx = inv.getContext('2d')!
@@ -303,10 +402,11 @@ function roughness(foil: HTMLCanvasElement, marbled: boolean, seed: number): HTM
   ictx.globalCompositeOperation = 'difference'
   ictx.drawImage(foil, 0, 0)
   ictx.globalCompositeOperation = 'source-over'
-  ictx.fillStyle = 'rgba(255,255,255,0.35)'
+  ictx.fillStyle = 'rgba(255,255,255,0.42)'
   ictx.fillRect(0, 0, w, h)
   rctx.globalCompositeOperation = 'multiply'
   rctx.drawImage(inv, 0, 0)
+  rctx.globalCompositeOperation = 'source-over'
   return rough
 }
 
@@ -321,16 +421,227 @@ function cloneArt(src: CoverArt): CoverArt {
   return plain
 }
 
+let weave: HTMLCanvasElement | null = null
+/** One repeat of a plain weave as a height map: light is the crown of a thread, dark the gap between two. */
+function weaveTile(): HTMLCanvasElement {
+  if (weave) return weave
+  const cell = 5
+  weave = makeCanvas(cell * 2, cell * 2)
+  const ctx = weave.getContext('2d')!
+  for (let cy = 0; cy < 2; cy++) {
+    for (let cx = 0; cx < 2; cx++) {
+      const x = cx * cell
+      const y = cy * cell
+      // Alternate threads run across and down, as warp passes over weft.
+      const g = (cx + cy) % 2 === 0 ? ctx.createLinearGradient(0, y, 0, y + cell) : ctx.createLinearGradient(x, 0, x + cell, 0)
+      g.addColorStop(0, '#3e3e3e')
+      g.addColorStop(0.5, '#c2c2c2')
+      g.addColorStop(1, '#3e3e3e')
+      ctx.fillStyle = g
+      ctx.fillRect(x, y, cell, cell)
+    }
+  }
+  return weave
+}
+
+/** Set by drawArt: the small shelf art skips the weave, which would only shimmer at that size. */
+let weaveOn = true
+
 /** Woven book cloth in one colour. */
 function cloth(ctx: Ctx, w: number, h: number, color: string, x0 = 0, x1 = w) {
   ctx.fillStyle = color
   ctx.fillRect(x0, 0, x1 - x0, h)
-  ctx.globalAlpha = 0.08
-  ctx.fillStyle = '#000'
-  for (let y = 0; y < h; y += 4) ctx.fillRect(x0, y, x1 - x0, 1)
-  ctx.fillStyle = '#fff'
-  for (let x = x0; x < x1; x += 4) ctx.fillRect(x, 0, 1, h)
-  ctx.globalAlpha = 1
+  if (!weaveOn) return
+  ctx.save()
+  ctx.globalAlpha = 0.42
+  ctx.globalCompositeOperation = 'soft-light'
+  ctx.fillStyle = ctx.createPattern(weaveTile(), 'repeat')!
+  ctx.fillRect(x0, 0, x1 - x0, h)
+  ctx.restore()
+}
+
+/** Smooth printed paper (dust jackets). */
+function paper(ctx: Ctx, w: number, h: number, color: string) {
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, w, h)
+}
+
+// ---------------------------------------------------------------------------
+// Dust-jacket designs: flat printed colour, no foil
+// ---------------------------------------------------------------------------
+
+/** Light shapes on a dark jacket, dark shapes on a pale one. */
+function jacketTones(t: BookTheme): string[] {
+  const p = t.palette
+  return [t.light ? p[5] : PAPER, p[2], t.second, p[3]]
+}
+
+/** A big emblem over a darker foot band where the title goes. */
+function drawBlock(ctx: Ctx, w: number, h: number, t: BookTheme, r: () => number) {
+  const p = t.palette
+  const [pale, accent, second] = jacketTones(t)
+  paper(ctx, w, h, p[0])
+  ctx.fillStyle = p[1]
+  ctx.fillRect(0, h * 0.63, w, h * 0.37)
+  const cx = w / 2
+  const cy = h * 0.325
+  const R = w * 0.3
+  const kind = Math.floor(r() * 4)
+  ctx.save()
+  ctx.lineCap = 'round'
+  if (kind === 0) {
+    // observation wheel
+    const n = 12
+    ctx.strokeStyle = pale
+    ctx.lineWidth = w * 0.006
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2
+      ctx.beginPath()
+      ctx.moveTo(cx, cy)
+      ctx.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R)
+      ctx.stroke()
+    }
+    ctx.lineWidth = w * 0.02
+    ctx.beginPath()
+    ctx.arc(cx, cy, R, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = accent
+    ctx.lineWidth = w * 0.012
+    ctx.beginPath()
+    ctx.arc(cx, cy, R * 0.62, 0, Math.PI * 2)
+    ctx.stroke()
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2
+      ctx.fillStyle = i % 2 ? accent : second
+      ctx.beginPath()
+      ctx.arc(cx + Math.cos(a) * R, cy + Math.sin(a) * R, w * 0.032, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.fillStyle = pale
+    ctx.beginPath()
+    ctx.arc(cx, cy, R * 0.14, 0, Math.PI * 2)
+    ctx.fill()
+  } else if (kind === 1) {
+    // sunburst
+    const n = 16 + Math.floor(r() * 3) * 4
+    ctx.fillStyle = pale
+    for (let i = 0; i < n; i += 2) {
+      const a0 = (i / n) * Math.PI * 2
+      const a1 = ((i + 1) / n) * Math.PI * 2
+      ctx.beginPath()
+      ctx.arc(cx, cy, R * 1.08, a0, a1)
+      ctx.arc(cx, cy, R * 0.3, a1, a0, true)
+      ctx.closePath()
+      ctx.fill()
+    }
+    ctx.fillStyle = accent
+    ctx.beginPath()
+    ctx.arc(cx, cy, R * 0.2, 0, Math.PI * 2)
+    ctx.fill()
+  } else if (kind === 2) {
+    // nested arches
+    const by = h * 0.63
+    const tones = [pale, accent, second, pale]
+    ctx.lineCap = 'butt'
+    ctx.lineWidth = R * 0.2
+    for (let i = 0; i < 4; i++) {
+      ctx.strokeStyle = tones[i]
+      ctx.beginPath()
+      ctx.arc(cx, by, R * (1.36 - i * 0.32), Math.PI, 0)
+      ctx.stroke()
+    }
+  } else {
+    // a loop on its track
+    const base = cy + R
+    ctx.strokeStyle = pale
+    ctx.lineWidth = w * 0.026
+    ctx.beginPath()
+    ctx.moveTo(-w * 0.05, base)
+    ctx.lineTo(cx - R * 0.5, base)
+    ctx.bezierCurveTo(cx + R * 1.5, base, cx + R * 1.2, cy - R, cx, cy - R)
+    ctx.bezierCurveTo(cx - R * 1.2, cy - R, cx - R * 1.5, base, cx + R * 0.5, base)
+    ctx.lineTo(w * 1.05, base)
+    ctx.stroke()
+    ctx.fillStyle = accent
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath()
+      ctx.arc(w * 0.14 + i * w * 0.062, base - w * 0.038, w * 0.022, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+  ctx.restore()
+}
+
+/** Almost nothing: flat colour, the title set very large, one quiet shape rising from a corner. */
+function drawBigType(ctx: Ctx, w: number, h: number, t: BookTheme, r: () => number) {
+  const p = t.palette
+  paper(ctx, w, h, p[0])
+  ctx.fillStyle = p[1]
+  ctx.beginPath()
+  if (r() > 0.5) ctx.arc(w, h, w * (0.5 + r() * 0.14), 0, Math.PI * 2)
+  else ctx.rect(0, h * (0.8 + r() * 0.04), w, h)
+  ctx.fill()
+}
+
+/** A grid of quarter-rounds, discs and squares above the title. */
+function drawGrid(ctx: Ctx, w: number, h: number, t: BookTheme, r: () => number) {
+  const tones = [...jacketTones(t), t.palette[1]]
+  paper(ctx, w, h, t.palette[0])
+  const m = 84
+  const cols = 5
+  const s = (w - m * 2) / cols
+  const rows = 4
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const x = m + col * s
+      const y = m + row * s
+      const k = r()
+      ctx.fillStyle = tones[Math.floor(r() * tones.length)]
+      ctx.beginPath()
+      if (k < 0.12) continue
+      if (k < 0.58) {
+        const o = Math.floor(r() * 4)
+        const px = x + (o % 2 ? s : 0)
+        const py = y + (o > 1 ? s : 0)
+        const a0 = [0, Math.PI / 2, -Math.PI / 2, Math.PI][o]
+        ctx.moveTo(px, py)
+        ctx.arc(px, py, s, a0, a0 + Math.PI / 2)
+        ctx.closePath()
+      } else if (k < 0.74) ctx.arc(x + s / 2, y + s / 2, s / 2, 0, Math.PI * 2)
+      else if (k < 0.9) {
+        const up = r() > 0.5
+        ctx.arc(x + s / 2, up ? y + s : y, s / 2, up ? Math.PI : 0, up ? 0 : Math.PI)
+        ctx.closePath()
+      } else ctx.rect(x, y, s, s)
+      ctx.fill()
+    }
+  }
+}
+
+/** Layered hills, like a coaster profile, under the title. */
+function drawWaves(ctx: Ctx, w: number, h: number, t: BookTheme, r: () => number) {
+  const p = t.palette
+  const [pale, accent, second, cool] = jacketTones(t)
+  const tones = [second, accent, pale, cool, p[1]]
+  paper(ctx, w, h, p[0])
+  const top = h * 0.5
+  const step = (h * 0.36) / tones.length
+  tones.forEach((tone, i) => {
+    const y0 = top + i * step
+    const amp = h * (0.035 + r() * 0.03) * (i === tones.length - 1 ? 0.5 : 1)
+    const f = 0.8 + r() * 1.3
+    const ph = r() * Math.PI * 2
+    ctx.fillStyle = tone
+    ctx.beginPath()
+    ctx.moveTo(0, h)
+    for (let sIdx = 0; sIdx <= 60; sIdx++) {
+      const u = sIdx / 60
+      ctx.lineTo(u * w, y0 + amp * Math.sin(u * f * Math.PI * 2 + ph) + amp * 0.35 * Math.sin(u * f * 4.6 * Math.PI + ph * 2))
+    }
+    ctx.lineTo(w, h)
+    ctx.closePath()
+    ctx.fill()
+  })
 }
 
 function drawCombed(ctx: Ctx, fctx: Ctx, w: number, h: number, palette: string[], r: () => number) {
@@ -381,9 +692,14 @@ function drawCombed(ctx: Ctx, fctx: Ctx, w: number, h: number, palette: string[]
 
 /** A single stamped rosette. */
 function drawRosette(ctx: Ctx, fctx: Ctx, w: number, h: number, t: BookTheme, r: () => number) {
-  const cx = w * (0.3 + r() * 0.4)
-  const cy = h * (0.3 + r() * 0.25)
-  const R = Math.min(w, h) * (0.22 + r() * 0.12)
+  const centred = t.layout === LAYOUT.centred
+  const rx = w * (0.3 + r() * 0.4)
+  const ry = h * (0.3 + r() * 0.25)
+  const rR = Math.min(w, h) * (0.22 + r() * 0.12)
+  // Centred lettering takes a centred ornament, clear of the title beneath it.
+  const cx = centred ? w / 2 : rx
+  const cy = centred ? h * 0.3 : Math.min(ry, h * 0.46)
+  const R = centred ? Math.min(rR, w * 0.25) : rR
   const petals = 7 + Math.floor(r() * 6)
   foiled(ctx, fctx, t.foil, (c) => {
     c.lineWidth = Math.max(2, w * 0.004)
@@ -429,7 +745,6 @@ function drawFrame(ctx: Ctx, fctx: Ctx, w: number, h: number, t: BookTheme, r: (
   const m = w * 0.05
   const m2 = m + w * 0.02
   const corner = Math.floor(r() * 3)
-  const lozenge = r() > 0.45
   foiled(ctx, fctx, t.foil, (c) => {
     c.lineJoin = 'miter'
     c.lineWidth = w * 0.007
@@ -464,25 +779,6 @@ function drawFrame(ctx: Ctx, fctx: Ctx, w: number, h: number, t: BookTheme, r: (
         c.closePath()
         c.fill()
       }
-    }
-    if (lozenge) {
-      const cx = w / 2
-      const cy = h * 0.36
-      const a = w * 0.13
-      const b = w * 0.18
-      c.lineWidth = w * 0.004
-      for (const s of [1, 0.72]) {
-        c.beginPath()
-        c.moveTo(cx, cy - b * s)
-        c.lineTo(cx + a * s, cy)
-        c.lineTo(cx, cy + b * s)
-        c.lineTo(cx - a * s, cy)
-        c.closePath()
-        c.stroke()
-      }
-      c.beginPath()
-      c.arc(cx, cy, w * 0.012, 0, Math.PI * 2)
-      c.fill()
     }
   })
 }
@@ -881,65 +1177,217 @@ function pressMark(ctx: CanvasRenderingContext2D, x: number, y: number, size: nu
   ctx.restore()
 }
 
-/** Front cover at the true W:L aspect. On dark cloth the title is stamped in foil; on pale cloth it is printed in ink. */
+/** Letter-spaced text (small capitals for the imprint), drawn glyph by glyph so it works in every browser. */
+function spaced(c: Ctx, text: string, x: number, y: number, track: number, align: 'left' | 'center' | 'right'): number {
+  const chars = [...text]
+  const widths = chars.map((ch) => c.measureText(ch).width)
+  const total = widths.reduce((sum, v) => sum + v, 0) + track * (chars.length - 1)
+  let px = align === 'left' ? x : align === 'center' ? x - total / 2 : x - total
+  const prev = c.textAlign
+  c.textAlign = 'left'
+  chars.forEach((ch, i) => {
+    c.fillText(ch, px, y)
+    px += widths[i] + track
+  })
+  c.textAlign = prev
+  return total
+}
+
+/** Break the title into lines at the largest size (≤ base, ≥ min) where no word overflows and it takes at most `maxLines`. */
+function setTitle(ctx: Ctx, title: string, maxW: number, base: number, min: number, maxLines: number, weight = 700): { lines: string[]; px: number } {
+  let px = base
+  for (;;) {
+    ctx.font = `${weight} ${px}px ${FONT}`
+    const lines = wrap(ctx, title, maxW)
+    if (px <= min || (lines.length <= maxLines && lines.every((l) => ctx.measureText(l).width <= maxW))) return { lines, px }
+    px -= 2
+  }
+}
+
+/** A small binder's ornament: a diamond on a fine rule. */
+function ornament(c: Ctx, cx: number, y: number, half: number) {
+  c.fillRect(cx - half, y - 1.25, half - 12, 2.5)
+  c.fillRect(cx + 12, y - 1.25, half - 12, 2.5)
+  c.beginPath()
+  c.moveTo(cx, y - 6)
+  c.lineTo(cx + 6, y)
+  c.lineTo(cx, y + 6)
+  c.lineTo(cx - 6, y)
+  c.closePath()
+  c.fill()
+}
+
+/**
+ * Front cover at the true W:L aspect. On dark cloth the lettering is stamped in
+ * foil; on pale cloth and on dust jackets it is printed in ink. Four layouts
+ * (see LAYOUT); on a patterned board the lettering gets a panel of plain cloth,
+ * as a binder would leave one.
+ */
 export function drawCover(title: string, author: string, theme: BookTheme, seed: number, aspect: number, opts: ArtOptions = {}): CoverArt {
   const w = COVER_W
   const h = Math.round(COVER_W / aspect)
   const art = drawArt(w, h, theme, seed, 'cover', opts)
   if (!opts.lite) art.plain = cloneArt(art)
-  const k = art.color.width / w
   const ctx = art.color.getContext('2d')!
   const fctx = art.foil.getContext('2d')!
-  ctx.setTransform(k, 0, 0, art.color.height / h, 0, 0)
-  fctx.setTransform(k, 0, 0, art.foil.height / h, 0, 0)
-  if (!theme.light) {
-    const busy = BUSY.has(theme.style)
-    const grad = ctx.createLinearGradient(0, h * (busy ? 0.42 : 0.55), 0, h)
-    grad.addColorStop(0, 'rgba(0,0,0,0)')
-    grad.addColorStop(1, busy ? 'rgba(0,0,0,0.68)' : 'rgba(0,0,0,0.4)')
-    ctx.fillStyle = grad
-    ctx.fillRect(0, 0, w, h)
+  ctx.setTransform(art.color.width / w, 0, 0, art.color.height / h, 0, 0)
+  fctx.setTransform(art.foil.width / w, 0, 0, art.foil.height / h, 0, 0)
+
+  const jacket = theme.binding === 'jacket'
+  const stamped = !jacket && !theme.light
+  const style = theme.style
+  const layout = theme.layout
+  const p = theme.palette
+  const M = 84
+  const left = style === STYLE.quarter ? quarterWidth(w, theme) + 48 : M
+  const right = w - M
+  const imprint = author.toUpperCase()
+  const IMP = 25
+  const impFont = `600 ${IMP}px ${FONT}`
+  const track = IMP * 0.17
+  const darkPanel = PANEL_DARK.has(style)
+  const anyPanel = darkPanel || PANEL_CLOTH.has(style)
+  const panels: [number, number, number, number][] = []
+  weaveOn = !opts.lite
+
+  /** Draw on the board and, where the lettering is stamped, on the foil mask. */
+  const ink = (fn: (c: Ctx) => void) => {
+    ctx.fillStyle = ctx.strokeStyle = theme.ink
+    fn(ctx)
+    if (stamped) {
+      fctx.fillStyle = fctx.strokeStyle = '#fff'
+      fn(fctx)
+    }
   }
-  const left = theme.style === STYLE.quarter ? quarterWidth(w, theme) + 44 : 96
-  // The author column is measured first; the title takes what is left.
-  ctx.font = `italic 500 42px ${FONT}`
-  const alines = wrap(ctx, author, w * 0.3)
-  const aw = Math.max(...alines.map((l) => ctx.measureText(l).width))
-  ctx.font = `700 76px ${FONT}`
-  const titleMax = Math.min(w * 0.56, w - 96 - aw - 40 - left)
-  let px = 76
-  while (px > 54 && title.split(/\s+/).some((word) => ctx.measureText(word).width > titleMax)) {
-    px -= 2
-    ctx.font = `700 ${px}px ${FONT}`
+  /** A reserved panel: plain cloth (or paper), nothing of the pattern or its foil left under the lettering. */
+  const reserve = (x0: number, y0: number, x1: number, y1: number, fill: string, rules: 1 | 2) => {
+    panels.push([x0, y0, x1, y1])
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(x0, y0, x1 - x0, y1 - y0)
+    ctx.clip()
+    if (fill === '#efe6d2' || jacket) paper(ctx, w, h, fill)
+    else cloth(ctx, w, h, fill)
+    ctx.restore()
+    fctx.fillStyle = '#000'
+    fctx.fillRect(x0, y0, x1 - x0, y1 - y0)
+    foiled(ctx, fctx, theme.foil, (c) => {
+      c.lineJoin = 'miter'
+      c.lineWidth = 3
+      c.strokeRect(x0 + 9, y0 + 9, x1 - x0 - 18, y1 - y0 - 18)
+      if (rules === 2) {
+        c.lineWidth = 1.3
+        c.strokeRect(x0 + 17, y0 + 17, x1 - x0 - 34, y1 - y0 - 34)
+      }
+    })
   }
-  const lines = wrap(ctx, title, titleMax)
-  const text = (c: Ctx, color: string) => {
-    c.fillStyle = color
-    c.textBaseline = 'alphabetic'
-    c.textAlign = 'left'
-    c.font = `700 ${px}px ${FONT}`
+  const mark = (x: number, y: number, size: number) => {
+    pressMark(ctx, x, y, size, theme.ink)
+    if (stamped) pressMark(fctx, x, y, size, '#fff')
+  }
+
+  if (layout === LAYOUT.centred) {
+    const rosette = style === STYLE.rosette
+    ctx.font = `700 68px ${FONT}`
+    const { lines, px } = setTitle(ctx, title, w * 0.66, 68, 46, 4)
     const lh = px * 1.1
-    let y = h - 120 - (lines.length - 1) * lh
-    for (const line of lines) {
-      c.fillText(line, left, y)
-      y += lh
+    const yc = h * (rosette ? 0.67 : 0.52)
+    const top = yc - (lines.length * lh) / 2
+    if (!rosette) mark(w / 2, h * 0.21, 124)
+    ink((c) => {
+      c.textAlign = 'center'
+      c.textBaseline = 'alphabetic'
+      ornament(c, w / 2, top - 34, w * 0.13)
+      c.font = `700 ${px}px ${FONT}`
+      lines.forEach((line, i) => c.fillText(line, w / 2, top + i * lh + px * 0.8))
+      ornament(c, w / 2, top + lines.length * lh + 30, w * 0.13)
+      c.font = impFont
+      spaced(c, imprint, w / 2, h - M - 26, track, 'center')
+    })
+  } else if (layout === LAYOUT.label) {
+    const x0 = w * 0.13
+    const x1 = w * 0.87
+    const { lines, px } = setTitle(ctx, title, x1 - x0 - 96, 60, 42, 4)
+    const lh = px * 1.1
+    const y0 = h * 0.125
+    const yTitle = y0 + 58
+    const yRule = yTitle + lines.length * lh + 22
+    const yImp = yRule + 46
+    const y1 = yImp + 46
+    // A pasted label: dark leather-like cloth under foil, or cream paper under ink.
+    reserve(x0, y0, x1, y1, theme.light ? '#efe6d2' : darkPanel ? p[1] : shade(theme.second, 0.72), 2)
+    ink((c) => {
+      c.textAlign = 'center'
+      c.textBaseline = 'alphabetic'
+      c.font = `700 ${px}px ${FONT}`
+      lines.forEach((line, i) => c.fillText(line, w / 2, yTitle + i * lh + px * 0.8))
+      ornament(c, w / 2, yRule, w * 0.09)
+      c.font = impFont
+      spaced(c, imprint, w / 2, yImp, track, 'center')
+    })
+    // On a patterned board the mark gets its own small plaque.
+    if (anyPanel) reserve(w / 2 - 82, h - M - 56 - 82, w / 2 + 82, h - M - 56 + 82, theme.light ? '#efe6d2' : darkPanel ? p[1] : shade(theme.second, 0.72), 1)
+    mark(w / 2, h - M - 56, anyPanel ? 92 : 104)
+  } else if (layout === LAYOUT.head) {
+    const big = style === STYLE.bigtype
+    const { lines, px } = setTitle(ctx, title, right - left, big ? 128 : 76, big ? 64 : 50, big ? 5 : 4)
+    const lh = px * (big ? 0.98 : 1.08)
+    const top = M + (anyPanel ? 14 : 0)
+    const yRule = top + lines.length * lh + (big ? 34 : 26)
+    const yImp = yRule + (big ? 62 : 48)
+    if (anyPanel) reserve(44, 44, w - 44, yImp + 44, darkPanel ? p[1] : p[0], 1)
+    ink((c) => {
+      c.textAlign = 'left'
+      c.textBaseline = 'alphabetic'
+      c.font = `700 ${px}px ${FONT}`
+      lines.forEach((line, i) => c.fillText(line, left, top + i * lh + px * 0.8))
+      if (!big) c.fillRect(left, yRule, 96, 3)
+      c.font = impFont
+      spaced(c, imprint, left, yImp, track, 'left')
+    })
+    if (big) {
+      // A printed bar in the jacket's accent colour, not the ink.
+      ctx.fillStyle = p[2]
+      ctx.fillRect(left, yRule - 6, 132, 12)
     }
-    c.font = `italic 500 42px ${FONT}`
-    c.textAlign = 'right'
-    let ay = h - 120 - (alines.length - 1) * 48
-    for (const line of alines) {
-      c.fillText(line, w - 96, ay)
-      ay += 48
-    }
-    c.textAlign = 'left'
+    mark(right - 46, h - M - 46, 92)
+  } else {
+    // foot
+    const { lines, px } = setTitle(ctx, title, Math.min(w * 0.68, right - left - 20), 76, 50, 4)
+    const lh = px * 1.08
+    const yImp = h - M - (anyPanel ? 16 : 4)
+    const yRule = yImp - 50
+    const yLast = yRule - 30
+    const top = yLast - (lines.length - 1) * lh - px * 0.8
+    if (anyPanel) reserve(44, top - 50, w - 44, h - 44, darkPanel ? p[1] : p[0], 1)
+    ink((c) => {
+      c.textAlign = 'left'
+      c.textBaseline = 'alphabetic'
+      c.font = `700 ${px}px ${FONT}`
+      lines.forEach((line, i) => c.fillText(line, left, yLast - (lines.length - 1 - i) * lh))
+      c.fillRect(left, yRule, 96, 3)
+      c.font = impFont
+      spaced(c, imprint, left, yImp, track, 'left')
+    })
+    mark(right - 46 - (anyPanel ? 10 : 0), yImp - 38, 92)
   }
-  text(ctx, theme.ink)
-  if (!theme.light) text(fctx, '#fff')
-  const markColor = theme.light ? theme.foil : lighten(theme.foil)
-  // Inside the gilt border where there is one.
-  const inset = theme.style === STYLE.frame ? 46 : 0
-  pressMark(ctx, w - 110 - inset, 118 + inset, 92, markColor)
-  pressMark(fctx, w - 110 - inset, 118 + inset, 92, '#fff')
+
+  if (!jacket) {
+    // The cloth darkens a little where it turns into the joint.
+    const g = ctx.createLinearGradient(0, 0, w * 0.045, 0)
+    g.addColorStop(0, 'rgba(0,0,0,0.26)')
+    g.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, w * 0.045, h)
+  }
+  if (!opts.lite) {
+    art.rough = roughness(art.foil, theme, seed)
+    // Panels are pressed slightly into the board.
+    const rctx = art.rough.getContext('2d')!
+    rctx.setTransform(art.rough.width / w, 0, 0, art.rough.height / h, 0, 0)
+    rctx.fillStyle = 'rgba(0,0,0,0.1)'
+    for (const [x0, y0, x1, y1] of panels) rctx.fillRect(x0, y0, x1 - x0, y1 - y0)
+  }
   return art
 }
 
@@ -947,20 +1395,52 @@ export function drawCover(title: string, author: string, theme: BookTheme, seed:
 export function drawSpine(title: string, author: string, theme: BookTheme, seed: number, lengthOverThickness: number, opts: ArtOptions = {}): CoverArt {
   const w = SPINE_W
   const h = Math.round(SPINE_W / lengthOverThickness)
-  const art = drawArt(w, h, theme, seed, 'spine', opts)
+  const art = drawArt(w, h, theme, seed, 'spine', { ...opts, noRough: true })
   const ctx = art.color.getContext('2d')!
   const fctx = art.foil.getContext('2d')!
   ctx.setTransform(art.color.width / w, 0, 0, art.color.height / h, 0, 0)
   fctx.setTransform(art.foil.width / w, 0, 0, art.foil.height / h, 0, 0)
-  ctx.fillStyle = theme.light ? 'rgba(0,0,0,0.06)' : 'rgba(0,0,0,0.18)'
-  ctx.fillRect(0, 0, w, h)
+  const jacket = theme.binding === 'jacket'
+  const stamped = !jacket && !theme.light
+  weaveOn = !opts.lite
+  if (jacket) {
+    // The publisher's block at the tail of a jacket spine.
+    ctx.fillStyle = theme.palette[1]
+    ctx.fillRect(w - h * 1.05, 0, h * 1.05, h)
+  } else {
+    ctx.fillStyle = theme.light ? 'rgba(0,0,0,0.05)' : 'rgba(0,0,0,0.14)'
+    ctx.fillRect(0, 0, w, h)
+  }
 
   // Binder's decoration, kept clear of the lettering.
   const rule = Math.max(3, h * 0.014)
   const bands = theme.bands
+  const lx0 = w * 0.335
+  const lx1 = w * 0.785
   if (bands === 2) {
-    ctx.fillStyle = theme.light ? 'rgba(0,0,0,0.16)' : 'rgba(0,0,0,0.32)'
-    ctx.fillRect(w * 0.335, h * 0.1, w * 0.45, h * 0.8)
+    // A title label in a second, darker cloth (or cream paper on a pale book).
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(lx0, h * 0.09, lx1 - lx0, h * 0.82)
+    ctx.clip()
+    if (theme.light) paper(ctx, w, h, '#efe6d2')
+    else cloth(ctx, w, h, theme.style === STYLE.quarter ? shade(theme.palette[0], 0.6) : shade(theme.second, 0.7))
+    ctx.restore()
+    fctx.fillStyle = '#000'
+    fctx.fillRect(lx0, h * 0.09, lx1 - lx0, h * 0.82)
+  }
+  if (bands === 3) {
+    // Raised cords under the cloth: a light crown with a shadow either side.
+    for (const x of [w * 0.315, w * 0.805]) {
+      const bw = h * 0.07
+      const g = ctx.createLinearGradient(x, 0, x + bw, 0)
+      g.addColorStop(0, 'rgba(0,0,0,0.34)')
+      g.addColorStop(0.35, 'rgba(255,255,255,0.2)')
+      g.addColorStop(0.65, 'rgba(255,255,255,0.08)')
+      g.addColorStop(1, 'rgba(0,0,0,0.38)')
+      ctx.fillStyle = g
+      ctx.fillRect(x, 0, bw, h)
+    }
   }
   foiled(ctx, fctx, theme.foil, (c) => {
     if (bands === 1 || bands === 3) {
@@ -970,29 +1450,38 @@ export function drawSpine(title: string, author: string, theme: BookTheme, seed:
       for (const x of [w * 0.315, w * 0.315 + h * 0.07, w * 0.805, w * 0.805 + h * 0.07]) c.fillRect(x - rule / 2, 0, rule, h)
     }
     if (bands === 2) {
-      c.lineWidth = rule * 0.8
       c.lineJoin = 'miter'
-      c.strokeRect(w * 0.335, h * 0.1, w * 0.45, h * 0.8)
+      c.lineWidth = rule * 0.8
+      c.strokeRect(lx0 + rule, h * 0.09 + rule, lx1 - lx0 - rule * 2, h * 0.82 - rule * 2)
     }
   })
 
-  const a = fitText(ctx, author, w * 0.24, Math.round(h * 0.2), Math.round(h * 0.13), (px) => `500 ${px}px ${FONT}`)
+  // Imprint in small spaced capitals at the head; the title in the middle; the mark at the tail.
+  const imprint = author.toUpperCase()
+  let ipx = Math.round(h * 0.125)
+  const iFont = (px: number) => `600 ${px}px ${FONT}`
+  const iWidth = (px: number) => {
+    ctx.font = iFont(px)
+    return ctx.measureText(imprint).width + px * 0.16 * (imprint.length - 1)
+  }
+  while (ipx > h * 0.085 && iWidth(ipx) > w * 0.215) ipx -= 1
   // Title: one line at full size if it fits; otherwise two stacked lines; only then shrink.
   const titleMax = w * 0.4
   const base = Math.round(h * 0.23)
-  ctx.font = `500 ${base}px ${FONT}`
+  const weight = jacket ? 700 : 600
+  ctx.font = `${weight} ${base}px ${FONT}`
   let lines: string[]
   let tpx = base
   if (ctx.measureText(title).width <= titleMax) lines = [title]
   else {
     const two = Math.round(h * 0.17)
-    ctx.font = `500 ${two}px ${FONT}`
+    ctx.font = `${weight} ${two}px ${FONT}`
     const wrapped = wrap(ctx, title, titleMax)
     if (wrapped.length <= 2) {
       lines = wrapped
       tpx = two
     } else {
-      const t = fitText(ctx, title, titleMax, base, Math.round(h * 0.13), (px) => `500 ${px}px ${FONT}`)
+      const t = fitText(ctx, title, titleMax, base, Math.round(h * 0.13), (px) => `${weight} ${px}px ${FONT}`)
       lines = [t.text]
       tpx = t.px
     }
@@ -1000,19 +1489,20 @@ export function drawSpine(title: string, author: string, theme: BookTheme, seed:
   const text = (c: Ctx, color: string) => {
     c.fillStyle = color
     c.textBaseline = 'middle'
-    c.textAlign = 'left'
-    c.font = a.font
-    c.fillText(a.text, h * 0.35, h / 2 + 2)
+    c.font = iFont(ipx)
+    spaced(c, imprint, h * 0.34, h / 2 + 2, ipx * 0.16, 'left')
     c.textAlign = 'center'
-    c.font = `500 ${tpx}px ${FONT}`
+    c.font = `${weight} ${tpx}px ${FONT}`
     const lh = tpx * 1.02
     const y0 = h / 2 + 2 - ((lines.length - 1) * lh) / 2
     lines.forEach((line, i) => c.fillText(line, w * 0.56, y0 + i * lh))
+    c.textAlign = 'left'
   }
   text(ctx, theme.ink)
-  if (!theme.light) text(fctx, '#fff')
-  pressMark(ctx, w - h * 0.5, h / 2, h * 0.3, theme.ink)
-  if (!theme.light) pressMark(fctx, w - h * 0.5, h / 2, h * 0.3, '#fff')
+  if (stamped) text(fctx, '#fff')
+  pressMark(ctx, w - h * 0.52, h / 2, h * 0.34, theme.ink)
+  if (stamped) pressMark(fctx, w - h * 0.52, h / 2, h * 0.34, '#fff')
+  if (!opts.lite) art.rough = roughness(art.foil, theme, seed)
   return art
 }
 
@@ -1021,15 +1511,27 @@ function lighten(hex: string): string {
   return hslToHex(h, s, Math.min(0.82, l + 0.08))
 }
 
+/** The same hue, darker (k < 1). */
+function shade(hex: string, k: number): string {
+  const { h, s, l } = hexToHsl(hex)
+  return hslToHex(h, s, Math.max(0.06, l * k))
+}
+
+/**
+ * Page edges: a tall strip of fine lines, one per leaf, with a slightly darker
+ * line where one gathering of pages meets the next. v runs across the thickness.
+ */
 export function drawPages(): HTMLCanvasElement {
-  const c = makeCanvas(1024, 128)
+  const n = 224
+  const c = makeCanvas(8, n)
   const ctx = c.getContext('2d')!
-  ctx.fillStyle = '#e6dfcd'
-  ctx.fillRect(0, 0, 1024, 128)
+  ctx.fillStyle = '#f2ecdd'
+  ctx.fillRect(0, 0, 8, n)
   const g = rng(5)
-  for (let i = 0; i < 128; i += 1) {
-    ctx.fillStyle = g() > 0.5 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.25)'
-    ctx.fillRect(0, i, 1024, 1)
+  for (let i = 0; i < n; i++) {
+    const v = g()
+    ctx.fillStyle = i % 28 === 27 ? 'rgba(60,45,30,0.3)' : v > 0.55 ? `rgba(70,55,35,${0.06 + v * 0.1})` : `rgba(255,255,255,${0.1 + v * 0.3})`
+    ctx.fillRect(0, i, 8, 1)
   }
   return c
 }

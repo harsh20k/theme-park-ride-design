@@ -228,3 +228,26 @@ Chosen by the user from a 36-pairing sample sheet (`public/fonts.html`, seven gr
 - A book scrolling up into the flow arrives face-on with no rotation and turns into the standing pose once 90% of its height is on screen (it only goes flat again below 55%, so it cannot flicker at the threshold).
 - Links from one book to another (in the text, Explore further, Related ideas) fade the page and the 3D book out, swap the flow while nothing is visible, and fade the new book in already in place (`openBook.ts`). Before, inline links changed the URL without restarting the flow, and the other links swapped everything in one frame.
 - Spine and board edges are more matte: clearcoat 0.35 → 0.08, rougher coat, weaker reflections. The boards keep their sheen.
+
+## Draft 9 — a finer book: mixed bindings, real cloth, new lettering (2026-12-29)
+
+Asked for: a more polished book design, 3D model and look. Chosen by the user: a mixed shelf (mostly fine-press cloth, some dust jackets), no AI spend (code-only art), every book still the same size.
+
+**The model** (`BookModel.tsx`).
+- The page block has a hollow fore-edge, as a rounded-and-backed book does, and page lines that run the right way on head, tail and fore-edge (they ran across the fore-edge before). One book in ten has gilt edges, two in ten sprayed edges in the book's second cloth.
+- The spine is closed at head and tail (it was an open shell), with striped headbands at both ends of the page block. Two cloth books in five have a ribbon marker cut to a swallowtail.
+- Under a dust jacket the joint is a soft crease, the fore-edge of the boards is jacket-coloured and the head and tail show the case.
+
+**The surface.**
+- Cloth is no longer varnished. Clearcoat is off; a fabric sheen is on. One grey map per face is both roughness and height: a plain weave, with the foil smoother and pressed in, so stamped lettering catches light at its edges. The same weave is in the colour, replacing the 4 px grid of lines.
+- The roughness map used to be built before the lettering was drawn, so foil titles had the roughness of cloth and looked like cream paint. It is rebuilt after the lettering now.
+- Dust jackets: smooth paper under a light varnish, printed (no foil mask, one texture fewer).
+
+**The covers** (`theme.ts`).
+- Four lettering layouts instead of one: title at the foot, title at the head, centred between two ornaments, and a pasted label. The imprint is set in letter-spaced small capitals. Dark cloth is lettered in its own foil colour (cream where the cloth is mid-toned and gold would not read).
+- The dark gradient behind the title is gone. On a patterned board the lettering sits on a reserved panel with a foil rule: dark cloth on the loud patterns, the book's own plain cloth where only lines would cross it.
+- Four jacket designs: an emblem over a foot band (wheel, sunburst, arches or loop), big type, a grid of quarter-rounds, and layered hills. About 22% of books wear one.
+- Spines: a title label in a second cloth (cream paper on pale books), raised cords shaded as cords, the imprint in small capitals, and a publisher's block at the tail of jacket spines.
+
+Not done, on purpose: the library stand-ins keep their one-mesh model (they pick up the new art and edge colours); the three photographed covers are untouched; nothing was published.
+

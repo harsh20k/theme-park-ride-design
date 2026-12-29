@@ -174,7 +174,7 @@ function drawSheet(book: Book, dims: BookDims): HTMLCanvasElement {
   const spine = drawSpine(book.title, book.imprint, book.theme, book.seed, dims.L / (SPINE_ARC * dims.T), { k: sh.h / SPINE_W, lite: true })
   ctx.drawImage(tallCanvas(spine.color), sh.spineX, 0, sh.spineW, sh.h)
   // page edges
-  ctx.fillStyle = '#ece5d3'
+  ctx.fillStyle = book.theme.edges === 'plain' ? '#ece5d3' : book.theme.edges === 'gilt' ? '#d2ae58' : book.theme.edgeColor
   ctx.fillRect(sh.pagesX, 0, sh.pagesW, sh.h)
   for (let x = 0; x < sh.pagesW; x += 2) {
     ctx.fillStyle = (x / 2) % 2 ? 'rgba(0,0,0,0.13)' : 'rgba(255,255,255,0.3)'
